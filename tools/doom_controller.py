@@ -53,7 +53,7 @@ async def find_pixoo(explicit: Optional[str]) -> str:
     print("Scanning for Pixoo BLE device...")
     for d in await BleakScanner.discover(timeout=6.0):
         name = (d.name or "").lower()
-        if any(k in name for k in ("pixoo", "divoom")):
+        if any(k in name for k in ("pixoo", "pixo", "divoom")):
             print(f"Found: {d.name} ({d.address})")
             return d.address
     raise RuntimeError("No Pixoo BLE device found. Pass --address XX:XX:XX:XX:XX:XX.")
@@ -62,32 +62,40 @@ async def find_pixoo(explicit: Optional[str]) -> str:
 async def run(address: Optional[str]) -> None:
     addr = await find_pixoo(address)
     async with BleakClient(addr, timeout=15.0) as client:
+        # Subscribe to ISSC notify so AK1052's BLE WOTA replies drain cleanly
+        await client.start_notify(ISSC_NOTIFY_UUID, lambda _s, _d: None)
         print("Connected! Controls: W/S=Move  A/D=Turn  Space=Fire  M=Demo  R=Reset  Q=Quit")
-        while True:
-            mask = 0
-            while msvcrt.kbhit():
-                ch = msvcrt.getch().lower()
-                if ch in (b"q", b"\x1b"):
-                    return
-                if ch == b"w":
-                    mask |= BTN_FWD
-                elif ch == b"s":
-                    mask |= BTN_BACK
-                elif ch == b"a":
-                    mask |= BTN_LEFT
-                elif ch == b"d":
-                    mask |= BTN_RIGHT
-                elif ch == b" ":
-                    mask |= BTN_FIRE
-                elif ch == b"m":
-                    mask |= BTN_DEMO
-                elif ch == b"r":
-                    mask |= BTN_RESET
-            if mask:
-                await client.write_gatt_char(
-                    ISSC_WRITE_UUID, build_doom_input_packet(mask), response=False
-                )
-            await asyncio.sleep(0.05)
+        try:
+            while True:
+                mask = 0
+                while msvcrt.kbhit():
+                    ch = msvcrt.getch().lower()
+                    if ch in (b"q", b"\x1b"):
+                        return
+                    if ch == b"w":
+                        mask |= BTN_FWD
+                    elif ch == b"s":
+                        mask |= BTN_BACK
+                    elif ch == b"a":
+                        mask |= BTN_LEFT
+                    elif ch == b"d":
+                        mask |= BTN_RIGHT
+                    elif ch == b" ":
+                        mask |= BTN_FIRE
+                    elif ch == b"m":
+                        mask |= BTN_DEMO
+                    elif ch == b"r":
+                        mask |= BTN_RESET
+                if mask:
+                    await client.write_gatt_char(
+                        ISSC_WRITE_UUID, build_doom_input_packet(mask), response=False
+                    )
+                await asyncio.sleep(0.05)
+        finally:
+            try:
+                await client.stop_notify(ISSC_NOTIFY_UUID)
+            except Exception:
+                pass
 
 
 def main() -> int:
